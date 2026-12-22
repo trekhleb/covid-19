@@ -15,6 +15,7 @@ function App() {
   const defaultCountrySearchQuery = covidFilters.countrySearchQuery.defaultValue;
   const defaultDataSort = covidFilters.dataSort.defaultValue;
   const defaultDataSortDirection = covidFilters.dataSortDirection.defaultValue;
+  const defaultDateRange = covidFilters.dateRange.defaultValue;
 
   const [covidData, setCovidData] = r.useState(null);
   const [covidDataByCountries, setCovidDataByCountries] = r.useState(null);
@@ -28,6 +29,7 @@ function App() {
 
   const [dataSort, setDataSort] = r.useState(defaultDataSort);
   const [dataSortDirection, setDataSortDirection] = r.useState(defaultDataSortDirection);
+  const [dateRange, setDateRange] = r.useState(defaultDateRange);
 
   const onFiltersReset = () => {
     setGroupByCountry(defaultGroupByCountry);
@@ -37,7 +39,13 @@ function App() {
     setCountrySearchQuery(defaultCountrySearchQuery);
     setDataSort(defaultDataSort);
     setDataSortDirection(defaultDataSortDirection);
+    setDateRange(defaultDateRange);
     deleteFiltersFromUrl();
+  };
+
+  const onDateRangeChange = (newDateRange) => {
+    setDateRange(newDateRange);
+    filterToUrl(covidFilters.dateRange.key, newDateRange);
   };
 
   const onRegionChange = (changedRegionKey) => {
@@ -125,6 +133,13 @@ function App() {
     if (populatedFilters.hasOwnProperty(covidFilters.dataSortDirection.key)) {
       setDataSortDirection(populatedFilters[covidFilters.dataSortDirection.key]);
     }
+
+    if (
+      populatedFilters.hasOwnProperty(covidFilters.dateRange.key)
+      && covidDateRanges.hasOwnProperty(populatedFilters[covidFilters.dateRange.key])
+    ) {
+      setDateRange(populatedFilters[covidFilters.dateRange.key]);
+    }
   }, []);
 
   if (errorMessage) {
@@ -141,11 +156,12 @@ function App() {
       e('div', {className: 'mb-2'},
         e(LastUpdatedDate, {covidData})
       ),
-      e('div', {className: 'mb-1'},
-        e(DataTypes, {covidData: covidDataInUse, selectedRegions, selectedTypes, onTypeChange})
+      e('div', {className: 'mb-1 d-flex flex-wrap align-items-center justify-content-between'},
+        e(DataTypes, {covidData: covidDataInUse, selectedRegions, selectedTypes, dateRange, onTypeChange}),
+        e(DateRangeFilter, {dateRange, onDateRangeChange})
       ),
       e('div', {className: 'mb-4'},
-        e(CovidChart, {covidData: covidDataInUse, regions: selectedRegions, selectedTypes, useLogScale})
+        e(CovidChart, {covidData: covidDataInUse, regions: selectedRegions, selectedTypes, useLogScale, dateRange})
       ),
       e('div', {className: 'mb-0'},
         e(TableFilters, {
@@ -168,6 +184,7 @@ function App() {
           dataSort,
           dataSortDirection,
           onDataSort,
+          dateRange,
         })
       ),
     )
@@ -175,25 +192,51 @@ function App() {
 }
 
 function LastUpdatedDate({covidData}) {
-  const lastUpdatedDate = getLastUpdatedDate(covidData);
-  return e('small', {className: 'text-muted'},
-    'Last updated: ',
-    e('span', {className: 'badge badge-dark'}, lastUpdatedDate)
+  const {startDate, endDate, recoveredEndDate} = getDateRangeLabels(covidData);
+  return e('div', {className: 'd-flex flex-wrap align-items-center text-muted small'},
+    e('span', {className: 'mr-2 mb-1'},
+      'Archived dataset: ',
+      e('span', {className: 'badge badge-dark'}, `${startDate} – ${endDate}`)
+    ),
+    e('span', {className: 'mb-1'},
+      `JHU CSSE ended data collection on Mar 10, 2023 (recovery tracking ended ${recoveredEndDate}).`
+    )
   );
 }
 
-function DataTypes({covidData, selectedRegions, selectedTypes, onTypeChange}) {
+function DateRangeFilter({dateRange, onDateRangeChange}) {
+  const options = Object.values(covidDateRanges).map(range => (
+    e('option', {key: range.key, value: range.key}, range.title)
+  ));
+  return (
+    e('div', {className: 'form-inline mb-3'},
+      e('label', {htmlFor: 'date-range-select', className: 'mr-2 text-muted small'}, 'Period:'),
+      e('select', {
+        id: 'date-range-select',
+        className: 'form-control form-control-sm',
+        value: dateRange,
+        onChange: (event) => onDateRangeChange(event.target.value),
+      }, options)
+    )
+  );
+}
+
+function DataTypes({covidData, selectedRegions, selectedTypes, dateRange, onTypeChange}) {
   const dataTypes = Object.values(covidDataTypes).map(dataType => {
     const checked = !!selectedTypes.includes(dataType.key);
-    return e(DataType, {key: dataType.key, covidData, selectedRegions, dataType, checked, onTypeChange})
+    return e(DataType, {key: dataType.key, covidData, selectedRegions, dataType, dateRange, checked, onTypeChange});
   });
   return e('form', {className: 'form-inline'}, dataTypes);
 }
 
-function DataType({covidData, selectedRegions, dataType, checked, onTypeChange}) {
+function DataType({covidData, selectedRegions, dataType, dateRange, checked, onTypeChange}) {
   const alertClass = covidDataTypes[dataType.key].alertClass;
   const badgeClass = covidDataTypes[dataType.key].badgeClass;
-  const totalCount = getTotalCount(covidData, dataType.key, selectedRegions);
+  const bounds = getDateRangeBounds(covidData, dateRange);
+  const totalCount = getTotalCount(covidData, dataType.key, selectedRegions, dateRange);
+  const isRecovered = dataType.key === covidDataTypes.recovered.key;
+  const showRecoveredNote = isRecovered && bounds.isRecoveredTruncated && totalCount !== null;
+  const formattedCount = totalCount === null ? 'N/A' : totalCount.toLocaleString();
   const onChange = () => {
     onTypeChange(dataType.key);
   };
@@ -203,14 +246,17 @@ function DataType({covidData, selectedRegions, dataType, checked, onTypeChange})
         e('input', {type: 'checkbox', className: 'form-check-input', checked, onChange}),
         e('div', {className: 'form-check-label'},
           dataType.title,
-          e('span', {className: `badge ${badgeClass} ml-2`}, totalCount.toLocaleString())
+          e('span', {className: `badge ${badgeClass} ml-2`}, formattedCount),
+          showRecoveredNote
+            ? e('small', {className: 'ml-1 text-muted'}, "(to Aug '21)")
+            : null
         )
       )
     )
-  )
+  );
 }
 
-function CovidChart({covidData, regions, selectedTypes, useLogScale}) {
+function CovidChart({covidData, regions, selectedTypes, useLogScale, dateRange}) {
   const canvasRef = r.useRef(null);
   const chartRef = r.useRef(null);
   const [screenWidth, screenHeight] = useWindowSize();
@@ -228,30 +274,40 @@ function CovidChart({covidData, regions, selectedTypes, useLogScale}) {
     if (!canvasRef.current) {
       return;
     }
-    const labels = covidData.labels
-      .slice(covidSchema.dateStartColumn)
-      .map(formatDateLabel);
+    const bounds = getDateRangeBounds(covidData, dateRange);
+    const rawLabels = covidData.labels.slice(bounds.startIndex, bounds.endIndex + 1);
+    const labels = rawLabels.map(formatShortDateLabel);
     const linearYAxisID = 'linearYAxis';
     const logYAxisID = 'logYAxis';
     const yAxesID = useLogScale ? logYAxisID : linearYAxisID;
     const datasets = [];
     regions.forEach((regionKey, regionIndex) => {
       selectedTypes.forEach(dataTypeKey => {
+        const isRecovered = dataTypeKey === covidDataTypes.recovered.key;
+        if (isRecovered && !bounds.hasRecoveredInRange) {
+          return;
+        }
         let ticks = [];
         if (regionKey === covidCountries.all.key) {
           ticks = getGlobalTicks(covidData, dataTypeKey);
         } else {
-          const regionIndex = getRegionIndexByKey(covidData, dataTypeKey, regionKey);
-          if (regionIndex >= 0) {
-            ticks = covidData.ticks[dataTypeKey][regionIndex];
+          const regionIdx = getRegionIndexByKey(covidData, dataTypeKey, regionKey);
+          if (regionIdx >= 0) {
+            ticks = covidData.ticks[dataTypeKey][regionIdx];
           }
         }
         const paletteDepth = covidDataTypes[dataTypeKey].borderColor.length;
+        const color = covidDataTypes[dataTypeKey].borderColor[regionIndex % paletteDepth];
+        const suffix = isRecovered && bounds.isRecoveredTruncated ? ", to Aug '21" : '';
         const dataset = {
-          label: `${covidDataTypes[dataTypeKey].title} (${regionKey})`,
-          data: ticks.slice(covidSchema.dateStartColumn),
-          borderWidth: 1,
-          borderColor: covidDataTypes[dataTypeKey].borderColor[regionIndex % paletteDepth],
+          label: `${covidDataTypes[dataTypeKey].title} (${regionKey}${suffix})`,
+          data: ticks.slice(bounds.startIndex, bounds.endIndex + 1),
+          borderWidth: 2,
+          pointRadius: 0,
+          pointHoverRadius: 4,
+          pointHitRadius: 6,
+          borderColor: color,
+          backgroundColor: color,
           fill: false,
           yAxisID: yAxesID,
         };
@@ -269,6 +325,26 @@ function CovidChart({covidData, regions, selectedTypes, useLogScale}) {
         responsive: true,
         maintainAspectRatio: true,
         aspectRatio,
+        tooltips: {
+          mode: 'index',
+          intersect: false,
+          callbacks: {
+            title: (tooltipItems) => {
+              if (!tooltipItems.length) {
+                return '';
+              }
+              return formatDateLabel(rawLabels[tooltipItems[0].index]);
+            },
+            label: (tooltipItem, data) => {
+              const datasetLabel = data.datasets[tooltipItem.datasetIndex].label || '';
+              const value = tooltipItem.yLabel;
+              if (value === null || value === undefined || Number.isNaN(value)) {
+                return null;
+              }
+              return `${datasetLabel}: ${Number(value).toLocaleString()}`;
+            },
+          },
+        },
         scales: {
           yAxes: [
             {
@@ -276,41 +352,23 @@ function CovidChart({covidData, regions, selectedTypes, useLogScale}) {
               type: 'linear',
               display: 'auto',
               ticks: {
-                callback: (value, index, values) => {
+                beginAtZero: true,
+                callback: (value) => {
                   return value.toLocaleString();
-                }
-              }
+                },
+              },
             },
             {
               id: logYAxisID,
               type: 'logarithmic',
               display: 'auto',
-              ticks: {
-                // callback: (value, index, values) => {
-                //   const numbers = {
-                //     '1000000000': '100B',
-                //     '100000000': '100M',
-                //     '10000000': '10M',
-                //     '1000000': '1M',
-                //     '100000': '100K',
-                //     '10000': '10K',
-                //     '1000': '1K',
-                //     '100': '100',
-                //     '10': '10',
-                //     '0': '0',
-                //   };
-                //   if (numbers.hasOwnProperty(`${value}`)) {
-                //     return numbers[`${value}`];
-                //   }
-                //   return null;
-                // }
-              }
+              ticks: {},
             },
           ],
         },
       },
     });
-  }, [useLogScale, selectedTypes, regions, aspectRatio]);
+  }, [covidData, useLogScale, selectedTypes, regions, dateRange, aspectRatio]);
   return e('canvas', {ref: canvasRef}, 'Your browser does not support the canvas element.');
 }
 
@@ -368,7 +426,13 @@ function RegionsTable({
   dataSort,
   dataSortDirection,
   onDataSort,
+  dateRange,
 }) {
+  const bounds = getDateRangeBounds(covidData, dateRange);
+  const recoveredColumnTitle = bounds.isRecoveredTruncated
+    ? `${covidDataTypes.recovered.title} (to Aug '21)`
+    : covidDataTypes.recovered.title;
+
   const onColumnSort = (columnName) => {
     if (columnName === dataSort) {
       const newDataSortDirection =
@@ -392,7 +456,7 @@ function RegionsTable({
           e(ColumnSorter, {sortDirection: dataSort === covidSorts.confirmed.key ? dataSortDirection : null})
         ),
         e('th', {sortable: 'sortable', onClick: () => onColumnSort(covidSorts.recovered.key)},
-          covidDataTypes.recovered.title,
+          recoveredColumnTitle,
           e(ColumnSorter, {sortDirection: dataSort === covidSorts.recovered.key ? dataSortDirection : null})
         ),
         e('th', {sortable: 'sortable', onClick: () => onColumnSort(covidSorts.deaths.key)},
@@ -406,7 +470,7 @@ function RegionsTable({
       ),
     )
   );
-  const rows = getCovidRegions(covidData)
+  const rows = getCovidRegions(covidData, dateRange)
     .filter((region) => {
       if (!countrySearchQuery) {
         return true;
@@ -441,6 +505,14 @@ function RegionsTable({
       if (sortCriteriaA === sortCriteriaB) {
         return 0;
       }
+      if (typeof sortCriteriaA === 'number' && typeof sortCriteriaB === 'number') {
+        if (sortCriteriaA < 0) {
+          return 1;
+        }
+        if (sortCriteriaB < 0) {
+          return -1;
+        }
+      }
       if (sortCriteriaA > sortCriteriaB) {
         return dataSortDirection === covidSortDirections.desc.key ? -1 : 1;
       }
@@ -448,14 +520,14 @@ function RegionsTable({
     })
     .map((region, regionIndex) => {
       const checked = !!selectedRegions.includes(region.key);
-      const confirmedNumber = region.numbers[covidDataTypes.confirmed.key] >= 0 ? region.numbers[covidDataTypes.confirmed.key] : '';
-      const recoveredNumber = region.numbers[covidDataTypes.recovered.key] >= 0 ? region.numbers[covidDataTypes.recovered.key] : '';
-      const deathsNumber = region.numbers[covidDataTypes.deaths.key] >= 0 ? region.numbers[covidDataTypes.deaths.key] : '';
+      const confirmedRaw = region.numbers[covidDataTypes.confirmed.key];
+      const recoveredRaw = region.numbers[covidDataTypes.recovered.key];
+      const deathsRaw = region.numbers[covidDataTypes.deaths.key];
+      const confirmedNumber = confirmedRaw >= 0 ? confirmedRaw.toLocaleString() : '—';
+      const recoveredNumber = recoveredRaw >= 0 ? recoveredRaw.toLocaleString() : '—';
+      const deathsNumber = deathsRaw >= 0 ? deathsRaw.toLocaleString() : '—';
 
-      const lethality = calculateLethality(
-        region.numbers[covidDataTypes.confirmed.key],
-        region.numbers[covidDataTypes.deaths.key]
-      );
+      const lethality = calculateLethality(confirmedRaw, deathsRaw);
       let lethalityNumber = `${lethality}%`;
 
       return (

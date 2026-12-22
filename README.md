@@ -18,7 +18,7 @@ Here is how the main functionality looks like:
 
 ## Data source and tech-stack
 
-The dashboard is using [COVID-19 (2019-nCoV) Data Repository by Johns Hopkins CSSE](https://github.com/CSSEGISandData/COVID-19) as a data source.
+The dashboard is using an archived snapshot of the [COVID-19 (2019-nCoV) Data Repository by Johns Hopkins CSSE](https://github.com/CSSEGISandData/COVID-19) stored in `./data/` (covering **Jan 22, 2020 – Mar 09, 2023**). JHU CSSE officially ended live data collection on March 10, 2023, and discontinued global recovery tracking on August 4, 2021.
 
 Front-end wise I've tried to make it as simple as possible, therefore the dashboard is using a pure [React.js](https://reactjs.org/) (without `JSX` transpiler or `CreateReactApp` starter). To draw the chart I've used [Charts.js](https://www.chartjs.org/).
 
